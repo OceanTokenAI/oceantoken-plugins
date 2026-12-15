@@ -16,6 +16,8 @@ import { MARKER } from "../constants.js";
 //   # end OceanToken provider table
 //
 // Codex 0.154 rejects a top-level `profile = ...`, so the keys go at the top level.
+// On Codex 0.178+ the top block is only `model_provider`: the model list is the table's
+// `model_catalog_url` (see lib/codex-catalog.js), and the model to start on is in that URL.
 
 export const PROVIDER_ID = "oceantoken";
 const TOP_BEGIN = `# OceanToken model provider (${MARKER})`;
@@ -80,7 +82,7 @@ const tidy = (lines) => `${lines.join("\n").replace(/\n{3,}/g, "\n\n").replace(/
  * a model list for Codex's picker (model_catalog_json), or nothing.
  * Returns { status: created | added | updated | unchanged | manual, text?, reason? }.
  */
-export function applyCodexProvider(text, { baseUrl, model, auth, catalog }) {
+export function applyCodexProvider(text, { baseUrl, model, auth, catalog, catalogUrl }) {
   const lines = (text ?? "").split("\n");
   cutBlock(lines, TOP_BEGIN, topBlockEnd);
   cutBlock(lines, TABLE_BEGIN, tableBlockEnd);
@@ -92,16 +94,20 @@ export function applyCodexProvider(text, { baseUrl, model, auth, catalog }) {
   if (firstTable < 0) firstTable = lines.length;
   for (let i = firstTable - 1; i >= 0; i--) {
     if (OUR_PROVIDER_LINE.test(lines[i])) lines.splice(i, 1);
-    else if (TOP_KEYS.test(lines[i]) || (catalog && CATALOG_KEY.test(lines[i]))) lines[i] = `${DISABLED}${lines[i]}`;
+    else if (TOP_KEYS.test(lines[i]) || ((catalog || catalogUrl) && CATALOG_KEY.test(lines[i]))) lines[i] = `${DISABLED}${lines[i]}`;
   }
   firstTable = lines.findIndex((l) => TABLE_HEADER.test(l));
   if (firstTable < 0) firstTable = lines.length;
-  const top = [TOP_BEGIN, `model_provider = ${tomlString(PROVIDER_ID)}`, `model = ${tomlString(model)}`];
+  // No `model` with a provider-owned list: the app's provider switch then leaves each
+  // provider on its own default (a top-level model would follow it to the ChatGPT plan).
+  const top = [TOP_BEGIN, `model_provider = ${tomlString(PROVIDER_ID)}`];
+  if (model) top.push(`model = ${tomlString(model)}`);
   if (catalog) top.push(`model_catalog_json = ${tomlString(catalog)}`);
   top.push(TOP_END, "");
   lines.splice(firstTable, 0, ...top);
 
   const table = [TABLE_BEGIN, `[model_providers.${PROVIDER_ID}]`, 'name = "OceanToken"', `base_url = ${tomlString(baseUrl)}`, 'wire_api = "responses"'];
+  if (catalogUrl) table.push(`model_catalog_url = ${tomlString(catalogUrl)}`);
   if (auth.envKey) table.push(`env_key = ${tomlString(auth.envKey)}`);
   else {
     const pairs = Object.entries(auth.headers).map(([k, v]) => `${tomlString(k)} = ${tomlString(v)}`);

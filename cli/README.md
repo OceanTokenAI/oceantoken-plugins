@@ -85,9 +85,16 @@ OceanToken balance instead of failing or going to a third-party app.
 again), and OceanToken stays one switch away:
 
 - **Terminal:** `codex -p oceantoken` runs that session on OceanToken; plain `codex` uses your plan.
-- **ChatGPT app:** `npx -y @oceantoken/cli@latest use codex` / `unuse codex`, then quit and
-  reopen the app. The app's own **Settings > Provider & Gateway > ... > Switch provider**
-  changes only the provider, not the model list, so for now switch with the CLI.
+- **ChatGPT app, Codex 0.178 or later:** **Settings > Provider & Gateway**, then on
+  OceanToken (or OpenAI) **... > Switch provider** and restart the app. The model list
+  comes with the provider (`model_catalog_url`, OceanToken's `/v1/codex/models`) and no
+  top-level `model` is written, so each side starts on its own default: on OceanToken the
+  default of your Codex under OceanToken's id (`openai/gpt-...`, or `--model`), on your
+  plan ChatGPT's default.
+- **Older Codex:** `use` keeps the earlier setup (a `model_catalog_json` file and a
+  top-level `model`) and says which Codex to update; switch with `use codex` / `unuse codex`.
+  All Codex on the machine (the app, `codex` on your PATH) share one config, so the oldest
+  one decides.
 - **Old chats:** Codex reopens each chat on the provider it started on. While the
   OceanToken provider stays defined (it does after `unuse`), chats started on OceanToken
   open and continue on OceanToken, and chats started on your plan stay on your plan, in

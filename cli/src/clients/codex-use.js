@@ -3,7 +3,7 @@ import path from "node:path";
 import { KEY_ENV, PLUGIN_ID, SERVER_NAME, SKILL_NAMES } from "../constants.js";
 import { codexBlock, hasCodexBlock, removeBlock, removeMarkdownNote, upsertCodexBlock, upsertMarkdownNote } from "../lib/blocks.js";
 import { listModels } from "../lib/apikey.js";
-import { CATALOG_FILE, bundledCatalog, oceanTokenCatalog } from "../lib/codex-catalog.js";
+import { CATALOG_FILE, MIN_CATALOG_URL_VERSION, bundledCatalog, codexVersions, defaultCodingModel, oceanTokenCatalog, versionAtLeast } from "../lib/codex-catalog.js";
 import { OCEANTOKEN, OPENAI, runningCodex } from "../lib/codex-chats.js";
 import { exists, readIfExists } from "../lib/fsutil.js";
 import { PROFILE_FILE, PROFILE_NAME, applyCodexProvider, isOurCodexProfile, revertCodexProvider, writeCodexProfile } from "../lib/provider.js";
@@ -143,8 +143,7 @@ async function offerMove(ctx, provider, question, nextLine, move) {
  * Write the model list Codex's picker shows (lib/codex-catalog.js) and return its path, or
  * null when Codex's own list could not be read (the picker then keeps ChatGPT's names).
  */
-async function writeModelList(ctx, available) {
-  const bundled = await bundledCatalog(ctx);
+async function writeModelList(ctx, available, bundled) {
   const catalog = bundled && oceanTokenCatalog(bundled.models, available);
   const file = path.join(codexHome(ctx), CATALOG_FILE);
   if (!catalog) {
@@ -170,16 +169,46 @@ function writeProfile(ctx, model, catalog) {
   }
 }
 
+/** The OceanToken model list for Codex 0.178+, asking it to start on `model`. */
+export const catalogUrlFor = (apiBase, model) => `${apiBase}/v1/codex/models?default_model=${encodeURIComponent(model)}`;
+
+/**
+ * Whether every Codex on this machine can read a provider-owned model list. An engine whose
+ * version cannot be read does not count against it; an older one does (they share one config).
+ */
+async function catalogUrlSupported(ctx) {
+  const versions = await codexVersions(ctx);
+  const old = versions.filter((v) => v.version && !versionAtLeast(v.version));
+  if (old.length) {
+    const min = MIN_CATALOG_URL_VERSION.join(".");
+    const list = old.map((v) => `${v.engine === "codex" ? "codex on your PATH" : v.engine} is ${v.version.join(".")}`).join("; ");
+    ctx.next(
+      `Codex ${min} or later lets the ChatGPT app switch between your ChatGPT plan and OceanToken in one click (Settings > Provider & Gateway). ` +
+        `Here ${list}, so this setup uses the older way: switch with \`use codex\` / \`unuse codex\`. ` +
+        "Update Codex (the ChatGPT app updates itself; terminal: npm install -g @openai/codex@latest or brew upgrade codex), then run `use codex` again.",
+    );
+    return false;
+  }
+  return true;
+}
+
 export async function codexUse(ctx, { fetchImpl } = {}) {
   if (ctx.moveChats && !ctx.dryRun && (await codexIsRunning(ctx))) return;
   const file = configFile(ctx);
-  const model = ctx.model ?? CODEX_DEFAULT_MODEL;
   const auth = ctx.useEnvKey ? { envKey: KEY_ENV } : { headers: { Authorization: `Bearer ${ctx.apiKey}` } };
   const key = ctx.apiKey ?? ctx.env[KEY_ENV];
   const available = key ? await listModels(key, { apiBase: ctx.apiBase, fetchImpl }) : null;
-  const catalog = await writeModelList(ctx, available);
+  const bundled = await bundledCatalog(ctx);
+  // The model to start on: --model, else the default of this Codex under OceanToken's id.
+  const model = ctx.model ?? (bundled && defaultCodingModel(bundled.models, available)) ?? CODEX_DEFAULT_MODEL;
+  const modern = await catalogUrlSupported(ctx);
+  // Codex 0.178+: the list belongs to the provider and no top-level model is written, so the
+  // ChatGPT plan keeps its own default after a switch. Older: the 0.2.5 file and model line.
+  const catalog = modern ? null : await writeModelList(ctx, available, bundled);
+  const catalogUrl = modern ? catalogUrlFor(ctx.apiBase, model) : null;
+  if (modern) ctx.step("Model list", "ok", `OceanToken's, read by Codex from ${ctx.apiBase}/v1/codex/models (starts on ${model})`);
   const ok = ctx.editText("Model provider", file, (text) =>
-    applyCodexProvider(text, { baseUrl: `${ctx.apiBase}/v1`, model, auth, catalog }),
+    applyCodexProvider(text, { baseUrl: `${ctx.apiBase}/v1`, model: modern ? null : model, auth, catalog, catalogUrl }),
   );
   if (!ok) {
     if (catalog && !ctx.dryRun) fs.rmSync(catalog, { force: true });
@@ -195,7 +224,8 @@ export async function codexUse(ctx, { fetchImpl } = {}) {
     writeState(ctx.home, { ...before, codex: { ...(before.codex ?? {}), catalog: catalog ?? undefined } });
   }
   ctx.report.provider = `OceanToken (${ctx.apiBase}/v1, Responses API)`;
-  ctx.report.model = model;
+  ctx.report.model = modern ? `${model} to start; the model picker lists OceanToken's models` : model;
+  ctx.report.appSwitch = modern ? "Settings > Provider & Gateway > ... > Switch provider, then restart the app" : null;
   ctx.report.authIn = authText(ctx);
   ctx.report.backup = readIfExists(`${file}.bak-oceantoken`) !== null ? `${file}.bak-oceantoken` : "none (new file)";
   ctx.report.restart = "quit and reopen the ChatGPT app, or start a new Codex session";
@@ -256,7 +286,13 @@ export async function codexUnuse(ctx) {
       ctx.next(`New chats use your ChatGPT plan. Your ${n} OceanToken chats still open and continue on OceanToken; \`unuse codex --move-chats\` (Codex quit) moves them to the plan instead.`);
     }
   }
-  ctx.next(`Back to OceanToken: \`npx -y @oceantoken/cli@latest use codex\` (no key to paste), then reopen the app. In a terminal, \`codex -p ${PROFILE_NAME}\` runs one session on OceanToken.`);
+  const inApp = /^\s*model_catalog_url\s*=/m.test(readIfExists(configFile(ctx)) ?? "");
+  ctx.next(
+    (inApp
+      ? "Back to OceanToken in the ChatGPT app: Settings > Provider & Gateway > OceanToken > ... > Switch provider, then restart the app (or `npx -y @oceantoken/cli@latest use codex`)."
+      : "Back to OceanToken: `npx -y @oceantoken/cli@latest use codex` (no key to paste), then reopen the app.") +
+      ` In a terminal, \`codex -p ${PROFILE_NAME}\` runs one session on OceanToken.`,
+  );
 }
 
 /** `unuse codex --forget-key`: remove everything `use` added (the 0.2.5 behaviour) and the profile. */

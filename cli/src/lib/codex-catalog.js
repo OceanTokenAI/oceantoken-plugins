@@ -66,3 +66,51 @@ export function oceanTokenCatalog(models, available) {
   const hidden = models.filter((m) => m && typeof m.slug === "string").map((m) => ({ ...m, visibility: "hide" }));
   return { models: [...ours, ...hidden] };
 }
+
+// From Codex 0.178 the model list can belong to the provider: `model_catalog_url` in
+// [model_providers.oceantoken], served by OceanToken at /v1/codex/models. The ChatGPT app's
+// Settings > Provider & Gateway > Switch provider then swaps the list with the provider, and
+// with no top-level `model` each provider starts on its own default. Older Codex ignores the
+// field (it shows its own list), so `use` keeps the model_catalog_json file for it.
+export const MIN_CATALOG_URL_VERSION = [0, 178, 0];
+
+const parseVersion = (text) => {
+  const m = /(\d+)\.(\d+)\.(\d+)/.exec(text ?? "");
+  return m ? m.slice(1, 4).map(Number) : null;
+};
+
+export function versionAtLeast(v, min = MIN_CATALOG_URL_VERSION) {
+  for (let i = 0; i < 3; i++) if (v[i] !== min[i]) return v[i] > min[i];
+  return true;
+}
+
+/**
+ * The Codex engines on this machine (desktop app, `codex` on PATH) and their versions, as
+ * [{ engine, version: [major, minor, patch] | null }]. They all read the same config.toml.
+ */
+export async function codexVersions(ctx, { engines = ctx.appEngines ?? APP_ENGINES, exists = fs.existsSync } = {}) {
+  const candidates = [...engines.filter((e) => exists(e)), ...(ctx.which("codex") ? ["codex"] : [])];
+  const out = [];
+  for (const engine of candidates) {
+    const res = await ctx.probe(engine, ["--version"]);
+    out.push({ engine, version: res.code === 0 ? parseVersion(res.stdout) : null });
+  }
+  return out;
+}
+
+/**
+ * The model OceanToken should start Codex on: the default of the user's own Codex (its
+ * first listed model by priority, a coding model by definition), under OceanToken's id,
+ * when OceanToken offers it. `available` is the set of ids the key can use, or null.
+ */
+export function defaultCodingModel(models, available) {
+  const listed = (models ?? [])
+    .filter((m) => m && typeof m.slug === "string" && !m.slug.includes("/") && m.visibility === "list")
+    .map((m, i) => ({ m, i }))
+    .sort((a, b) => (a.m.priority ?? Infinity) - (b.m.priority ?? Infinity) || a.i - b.i);
+  for (const { m } of listed) {
+    const id = `openai/${m.slug}`;
+    if (available ? available.has(id) : /^openai\/gpt-/.test(id)) return id;
+  }
+  return null;
+}

@@ -158,10 +158,15 @@ const BUNDLED = {
     { slug: "codex-auto-review", display_name: "Auto review", visibility: "hide" },
   ],
 };
-const catalogRun = (cmd, args) =>
-  args.join(" ") === "debug models --bundled" ? { code: 0, stdout: JSON.stringify(BUNDLED), stderr: "" } : { code: 0, stdout: "", stderr: "" };
+// `version` is what `codex --version` prints: 0.163 is before provider-owned model lists.
+const catalogRunOn = (version) => (cmd, args) => {
+  if (args.join(" ") === "debug models --bundled") return { code: 0, stdout: JSON.stringify(BUNDLED), stderr: "" };
+  if (args.join(" ") === "--version") return { code: 0, stdout: `codex-cli ${version}\n`, stderr: "" };
+  return { code: 0, stdout: "", stderr: "" };
+};
+const catalogRun = catalogRunOn("0.163.0");
 
-test("use codex gives the model picker OceanToken's ids, from this Codex's own catalog; unuse takes it away", async () => {
+test("Codex before 0.178: use codex writes the model list file and the model line, and says to update", async () => {
   const home = homeWith();
   fs.appendFileSync(configOf(home), "");
   const before = read(configOf(home));
@@ -178,10 +183,12 @@ test("use codex gives the model picker OceanToken's ids, from this Codex's own c
   assert.deepEqual(listed.map((m) => m.slug), ["openai/gpt-6-luna", "openai/gpt-5.5"], "only what OceanToken offers");
   assert.equal(listed[0].context_window, 400000, "each model keeps Codex's settings for it");
   assert.ok(catalog.models.some((m) => m.slug === "gpt-6-luna" && m.visibility === "hide"), "chats still on ChatGPT keep their model's settings");
-  assert.match(read(configOf(home)), new RegExp(`model_provider = "oceantoken"\\nmodel = "openai/gpt-5\\.5"\\nmodel_catalog_json = ".*oceantoken-models\\.json"\\n# end OceanToken model provider`));
+  assert.match(read(configOf(home)), new RegExp(`model_provider = "oceantoken"\\nmodel = "openai/gpt-6-luna"\\nmodel_catalog_json = ".*oceantoken-models\\.json"\\n# end OceanToken model provider`));
   assert.match(res.out, /Model list .*lists 2: openai\/gpt-6-luna, openai\/gpt-5\.5/);
   const probe = res.calls.find((c) => c.args.join(" ") === "debug models --bundled");
   assert.ok(probe, "the list comes from the user's own codex");
+  assert.match(res.out, /Codex 0\.178\.0 or later lets the ChatGPT app switch .*codex on your PATH is 0\.163\.0/s);
+  assert.doesNotMatch(read(configOf(home)), /model_catalog_url/);
 
   const back = await cli(["unuse", "codex", "--forget-key"], { home });
   assert.equal(back.code, 0, back.out);
@@ -191,7 +198,11 @@ test("use codex gives the model picker OceanToken's ids, from this Codex's own c
 
 test("no model list when Codex's catalog cannot be read; the user's own model_catalog_json is parked and restored", async () => {
   const home = homeWith();
-  const res = await cli(["use", "codex", "--api-key", KEY], { home, bins: ["codex"], respond: () => ({ code: 2, stdout: "", stderr: "unknown command" }) });
+  const res = await cli(["use", "codex", "--api-key", KEY], {
+    home,
+    bins: ["codex"],
+    respond: (cmd, args) => (args[0] === "--version" ? { code: 0, stdout: "codex-cli 0.163.0", stderr: "" } : { code: 2, stdout: "", stderr: "unknown command" }),
+  });
   assert.equal(res.code, 0, res.out);
   assert.match(res.out, /Model list .*could not be read/);
   assert.doesNotMatch(read(configOf(home)), /model_catalog_json/);
@@ -256,4 +267,48 @@ test("a profile file the user wrote is neither overwritten by use nor deleted by
   await cli(["unuse", "codex", "--forget-key"], { home });
   assert.equal(read(path.join(codexDir(home), "oceantoken.config.toml")), mine);
   assert.equal(read(configOf(home)), USER_TOML);
+});
+
+test("Codex 0.178+: the model list belongs to the provider, no top-level model, the app switches in one click", async () => {
+  const home = homeWith();
+  const before = read(configOf(home));
+  const res = await cli(["use", "codex", "--api-key", KEY], {
+    home,
+    bins: ["codex"],
+    respond: catalogRunOn("0.178.0-alpha.5"),
+    models: ["openai/gpt-6-luna", "openai/gpt-5.5"],
+  });
+  assert.equal(res.code, 0, res.out);
+  const toml = read(configOf(home));
+  // Codex's own default (first listed) under OceanToken's id is the model to start on.
+  assert.match(toml, /\[model_providers\.oceantoken\][^[]*\nmodel_catalog_url = "https:\/\/api\.oceantoken\.ai\/v1\/codex\/models\?default_model=openai%2Fgpt-6-luna"\n/);
+  assert.match(toml, /# OceanToken model provider[^\n]*\nmodel_provider = "oceantoken"\n# end OceanToken model provider/);
+  assert.doesNotMatch(toml, /^model = /m, "the user's own model line is parked, none of ours is written");
+  assert.doesNotMatch(toml, /^model_catalog_json/m);
+  assert.ok(!exists(path.join(codexDir(home), "oceantoken-models.json")), "no list file");
+  assert.equal(read(path.join(codexDir(home), "oceantoken.config.toml")).split("\n")[2], 'model = "openai/gpt-6-luna"', "codex -p oceantoken starts on it too");
+  assert.match(res.out, /In app +Settings > Provider & Gateway/);
+  assert.doesNotMatch(res.out, /or later lets the ChatGPT app/);
+
+  const off = await cli(["unuse", "codex"], { home });
+  assert.match(read(configOf(home)), /^model = "gpt-5\.5"$/m);
+  assert.match(read(configOf(home)), /model_catalog_url = /, "the provider keeps its list for the app's switch");
+  assert.match(off.out, /Settings > Provider & Gateway > OceanToken > \.\.\. > Switch provider/);
+  await cli(["unuse", "codex", "--forget-key"], { home });
+  assert.equal(read(configOf(home)), before);
+});
+
+test("the model to start on: --model wins; else Codex's default by priority that OceanToken offers; else GPT-5.5", async () => {
+  const { defaultCodingModel } = await import("../src/lib/codex-catalog.js");
+  const models = [
+    { slug: "gpt-new", visibility: "list", priority: 5 },
+    { slug: "gpt-best", visibility: "list", priority: 1 },
+    { slug: "gpt-hidden", visibility: "hide", priority: 0 },
+  ];
+  assert.equal(defaultCodingModel(models, null), "openai/gpt-best");
+  assert.equal(defaultCodingModel(models, new Set(["openai/gpt-new"])), "openai/gpt-new", "skips what OceanToken does not offer");
+  assert.equal(defaultCodingModel(models, new Set()), null);
+  const home = homeWith();
+  await cli(["use", "codex", "--api-key", KEY, "--model", "openai/gpt-5.5"], { home, bins: ["codex"], respond: catalogRunOn("0.178.0"), models: ["openai/gpt-6-luna", "openai/gpt-5.5"] });
+  assert.match(read(configOf(home)), /default_model=openai%2Fgpt-5\.5"/);
 });

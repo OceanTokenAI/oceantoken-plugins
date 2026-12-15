@@ -49,7 +49,10 @@ test("use codex writes config.toml with the key, never prints it, and unuse rest
   const res = await cli(["use", "codex", "--api-key", KEY], { home });
   assert.equal(res.code, 0, res.out);
   assert.match(read(file), new RegExp(`"Authorization" = "Bearer ${KEY}"`));
-  assert.match(read(file), /^model = "openai\/gpt-5\.5"$/m);
+  // Codex 0.178+ (or a version it cannot read): the list and the model to start on belong
+  // to the provider; no top-level model, so the ChatGPT plan keeps its own default.
+  assert.match(read(file), /^model_catalog_url = "https:\/\/api\.oceantoken\.ai\/v1\/codex\/models\?default_model=openai%2Fgpt-5\.5"$/m);
+  assert.doesNotMatch(read(file), /^model = "openai/m);
   assert.ok(!res.out.includes(KEY), "the key is not printed");
   assert.match(res.out, /Result {4}switched/);
   assert.match(res.out, /unuse codex/);
@@ -70,7 +73,8 @@ test("use codex --use-env-key --model stores no key", async () => {
   assert.equal(res.code, 0, res.out);
   const text = read(path.join(home, ".codex", "config.toml"));
   assert.match(text, /env_key = "OCEANTOKEN_API_KEY"/);
-  assert.match(text, /model = "deepseek\/deepseek-v4-pro"/);
+  assert.match(text, /default_model=deepseek%2Fdeepseek-v4-pro"/);
+  assert.match(read(path.join(home, ".codex", "oceantoken.config.toml")), /^model = "deepseek\/deepseek-v4-pro"$/m);
   assert.ok(!text.includes(KEY));
 });
 
@@ -159,7 +163,7 @@ test("use and unuse never put the key on a command line, whichever way it is giv
       // Nothing but read-only queries (Codex's own model list), never with the key.
       if (!way.promptKey) {
         const ran = res.calls.map((c) => c.args.join(" "));
-        assert.ok(ran.every((a) => a === "debug models --bundled"), `${label} ran ${ran.join("; ")}`);
+        assert.ok(ran.every((a) => a === "debug models --bundled" || a === "--version"), `${label} ran ${ran.join("; ")}`);
       }
       assertKeyNotInArgv(assert, await cli(["unuse", agent], { home, bins: ["codex", "claude"] }), `unuse ${agent}`);
     }
