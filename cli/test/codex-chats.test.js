@@ -280,8 +280,15 @@ test("without --move-chats: a note on a pipe, and on a terminal an offer that de
   assert.equal(yes.code, 0, yes.out);
   assert.equal(threadsIn(codex).a[0], "oceantoken");
 
-  const off = await cli(["unuse", "codex"], { home, respond: NOT_RUNNING });
-  assert.match(off.out, /3 chats are on OceanToken and will not open without it/);
+  // unuse keeps the provider defined, so those chats still open: nothing to offer.
+  const off = await cli(["unuse", "codex"], { home, respond: NOT_RUNNING, confirm: async () => assert.fail("unuse must not ask") });
+  assert.match(off.out, /3 OceanToken chats still open and continue on OceanToken/);
+  assert.equal(threadsIn(codex).a[0], "oceantoken");
+  assert.match(read(path.join(codex, "config.toml")), /\[model_providers\.oceantoken\]/);
+
+  // --forget-key removes the provider, so the 0.2.5 note and offer come back.
+  const gone = await cli(["unuse", "codex", "--forget-key"], { home, respond: NOT_RUNNING });
+  assert.match(gone.out, /3 chats are on OceanToken and will not open without it/);
 });
 
 test("without node:sqlite (Node 18 / 20) the sqlite3 command reads, writes and backs up the same way", { skip: which("sqlite3") ? false : "no sqlite3 command" }, () => {

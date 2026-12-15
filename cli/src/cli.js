@@ -42,9 +42,11 @@ Usage
 
 connect adds OceanToken's tools (image, video, speech, 500+ models) to your agent.
 use makes OceanToken the model provider the agent itself runs on, billed to your
-OceanToken balance (for Codex it also adds the tools); unuse puts the previous setup back
-(your ChatGPT or Claude plan). The key is kept, so use again switches back without
-pasting it. status shows what each agent runs on now.
+OceanToken balance (for Codex it also adds the tools); unuse puts the previous models back
+(your ChatGPT or Claude plan). For Codex, unuse switches only the models: OceanToken's
+tools stay, chats started on OceanToken still open, and codex -p oceantoken runs one
+terminal session on OceanToken. The key is
+kept, so use again switches back without pasting it. status shows what each agent runs on now.
 
 Clients
 ${CLIENTS.map((c) => `  ${c.id.padEnd(12)} ${c.label}`).join("\n")}
@@ -70,7 +72,9 @@ Options for use
   --url, --no-skills, --dry-run, --json   As for connect
 
 Options for unuse
-  --forget-key        Also delete the API key use kept for switching back
+  --forget-key        Also delete the API key use kept for switching back. Codex: removes
+                      everything use added (provider, tools, skills, profile, model list)
+  --move-chats        Codex: move the chats started on OceanToken to your ChatGPT plan
 
 Other options
   -h, --help          Show this help
@@ -311,6 +315,7 @@ async function switchProvider(command, clientName, values, { base, deps, print, 
     skills: !values["no-skills"],
     tools: !values["no-tools"],
     moveChats: values["move-chats"],
+    removeAll: command === "unuse" && values["forget-key"],
     confirm: deps.confirm ?? (interactive ? promptYesNo : null),
     appEngines: deps.appEngines,
     quiet,
@@ -352,7 +357,7 @@ async function switchProvider(command, clientName, values, { base, deps, print, 
             ["Provider", report.provider ?? "–"],
             ["Model", report.model ?? "–"],
             ["Key", report.authIn ?? "–"],
-            ...(client.id === "codex" ? [["Tools", report.mcp ?? "not added"], ["Chats", report.chats ?? "not moved"]] : []),
+            ...(client.id === "codex" ? [["Tools", report.mcp ?? "not added"], ["Chats", report.chats ?? "not moved"], ["Terminal", report.profile ?? "–"]] : []),
             ["Backup", report.backup ?? "–"],
             ["Restart", report.restart ?? "–"],
             ["Undo", `npx -y @oceantoken/cli@latest unuse ${client.id}`],
@@ -360,7 +365,7 @@ async function switchProvider(command, clientName, values, { base, deps, print, 
           ]
         : [
             ["Agent", report.label],
-            ...(client.id === "codex" ? [["Chats", report.chats ?? "not moved"]] : []),
+            ...(client.id === "codex" ? [["Chats", report.chats ?? "not moved"], ...(report.tools ? [["Tools", report.tools]] : [])] : []),
             ...(client.id === "claude-code" && report.chats ? [["Chats", report.chats]] : []),
             ...(report.backup ? [["Backup", report.backup]] : []),
             ["Restart", report.restart ?? "–"],

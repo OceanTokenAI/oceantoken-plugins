@@ -47,7 +47,7 @@ test("use codex adds the tools server with the same key, the skills and the inst
   assert.equal((read(configOf(home)).match(/\[mcp_servers\.oceantoken\]/g) || []).length, 1, "a rerun adds nothing twice");
   assert.equal((read(path.join(codexDir(home), "AGENTS.md")).match(/<!-- OceanToken/g) || []).length, 1);
 
-  const back = await cli(["unuse", "codex"], { home });
+  const back = await cli(["unuse", "codex", "--forget-key"], { home });
   assert.equal(back.code, 0, back.out);
   assert.equal(read(configOf(home)), USER_TOML);
   assert.equal(read(path.join(codexDir(home), "AGENTS.md")), "# My rules\n\nBe brief.\n");
@@ -76,7 +76,7 @@ test("an AGENTS.md that use created is deleted again; --use-env-key keeps the ke
   assert.match(toml, /\[mcp_servers\.oceantoken\]\nurl = "https:\/\/mcp\.oceantoken\.ai\/mcp"\nbearer_token_env_var = "OCEANTOKEN_API_KEY"/);
   assert.ok(!toml.includes(KEY));
   assert.ok(exists(path.join(codexDir(home), "AGENTS.md")));
-  await cli(["unuse", "codex"], { home });
+  await cli(["unuse", "codex", "--forget-key"], { home });
   assert.ok(!exists(path.join(codexDir(home), "AGENTS.md")), "use created it, unuse removes it");
   assert.equal(read(configOf(home)), USER_TOML);
 });
@@ -87,7 +87,7 @@ test("what connect set up stays after unuse: its server entry, its skills and it
   assert.equal((await cli(["connect", "codex", "--api-key", KEY], { home, bins: ["codex"] })).code, 0);
   const connected = read(configOf(home));
   await cli(["use", "codex", "--api-key", KEY], { home });
-  await cli(["unuse", "codex"], { home });
+  await cli(["unuse", "codex", "--forget-key"], { home });
   assert.equal(read(configOf(home)), connected, "connect's server entry is still there");
   assert.ok(exists(path.join(skillsOf(home), "oceantoken-media", "SKILL.md")), "connect's skills are still there");
 
@@ -118,7 +118,7 @@ test("--no-tools adds only the provider; the note follows AGENTS.override.md; a 
   assert.ok(read(path.join(codexDir(home), "AGENTS.override.md")).includes(MEDIA_NOTE));
   assert.ok(!exists(path.join(codexDir(home), "AGENTS.md")));
   assert.match(read(configOf(home)), /\[mcp_servers\.oceantoken\]/);
-  await cli(["unuse", "codex"], { home });
+  await cli(["unuse", "codex", "--forget-key"], { home });
   assert.equal(read(path.join(codexDir(home), "AGENTS.override.md")), "Team rules.\n");
 });
 
@@ -144,7 +144,7 @@ test("unuse removes the tools server even after the ChatGPT app dropped its end 
   // The app rewrites config.toml and appends its own tables; the end comments go missing.
   const rewritten = read(configOf(home)).replace(/# end OceanToken\n/, "").replace(/# end OceanToken model provider\n/, "") + '\n[desktop]\nlocaleOverride = "en-US"\n';
   fs.writeFileSync(configOf(home), rewritten);
-  const back = await cli(["unuse", "codex"], { home });
+  const back = await cli(["unuse", "codex", "--forget-key"], { home });
   assert.equal(back.code, 0, back.out);
   assert.equal(read(configOf(home)), `${USER_TOML}\n[desktop]\nlocaleOverride = "en-US"\n`);
 });
@@ -183,7 +183,7 @@ test("use codex gives the model picker OceanToken's ids, from this Codex's own c
   const probe = res.calls.find((c) => c.args.join(" ") === "debug models --bundled");
   assert.ok(probe, "the list comes from the user's own codex");
 
-  const back = await cli(["unuse", "codex"], { home });
+  const back = await cli(["unuse", "codex", "--forget-key"], { home });
   assert.equal(back.code, 0, back.out);
   assert.equal(read(configOf(home)), before);
   assert.ok(!exists(file), "the list goes, after config.toml stopped naming it");
@@ -202,6 +202,58 @@ test("no model list when Codex's catalog cannot be read; the user's own model_ca
   const toml = read(configOf(own));
   assert.match(toml, /# disabled by @oceantoken\/cli: model_catalog_json = "\/mine\.json"/);
   assert.equal((toml.match(/^model_catalog_json = /gm) || []).length, 1, "TOML gets one key");
-  await cli(["unuse", "codex"], { home: own });
+  await cli(["unuse", "codex", "--forget-key"], { home: own });
   assert.equal(read(configOf(own)), `model_catalog_json = "/mine.json"\n${USER_TOML}`);
+});
+
+// Board 2026-12-15: which models Codex runs on and which tools it has are separate choices.
+test("unuse codex switches only the models: tools, skills, provider table and profile stay; use again needs no key", async () => {
+  const home = homeWith({ ".codex/AGENTS.md": "# My rules\n\nBe brief.\n" });
+  assert.equal((await cli(["use", "codex", "--api-key", KEY], { home })).code, 0);
+  const profile = path.join(codexDir(home), "oceantoken.config.toml");
+  assert.match(read(profile), /^# OceanToken profile .*codex -p oceantoken\nmodel_provider = "oceantoken"\nmodel = "openai\/gpt-5\.5"\n$/);
+
+  const off = await cli(["unuse", "codex"], { home });
+  assert.equal(off.code, 0, off.out);
+  const toml = read(configOf(home));
+  assert.match(toml, /^model = "gpt-5\.5"$/m, "the user's own model line is back");
+  assert.doesNotMatch(toml, /^model_provider\s*=/m, "the ChatGPT plan is the provider again");
+  assert.match(toml, /\[model_providers\.oceantoken\]/, "OceanToken chats still open");
+  assert.match(toml, /\[mcp_servers\.oceantoken\]/, "the tools stay");
+  assert.ok(exists(path.join(skillsOf(home), "oceantoken-media", "SKILL.md")), "the skills stay");
+  assert.equal(read(path.join(codexDir(home), "AGENTS.md")), "# My rules\n\nBe brief.\n", "the 'runs on OceanToken' note goes");
+  assert.ok(exists(profile), "codex -p oceantoken still works");
+  assert.match(off.out, /Tools {5}OceanToken's tools and skills kept/);
+  assert.match(off.out, /codex -p oceantoken/);
+  assert.ok(!off.out.includes(KEY));
+
+  const status = await cli(["status"], { home });
+  assert.match(status.out, /codex +not OceanToken - its own sign-in \(your ChatGPT plan\); OceanToken stays one switch away/);
+
+  // Back on OceanToken with the key from the kept table: nothing pasted, nothing doubled.
+  const on = await cli(["use", "codex"], { home });
+  assert.equal(on.code, 0, on.out);
+  const again = read(configOf(home));
+  assert.equal((again.match(/\[model_providers\.oceantoken\]/g) || []).length, 1);
+  assert.equal((again.match(/\[mcp_servers\.oceantoken\]/g) || []).length, 1);
+  assert.match(again, /^model_provider = "oceantoken"$/m);
+  assert.equal((read(path.join(codexDir(home), "AGENTS.md")).match(/<!-- OceanToken/g) || []).length, 1, "the note is back once");
+
+  // A second unuse in a row changes nothing more.
+  await cli(["unuse", "codex"], { home });
+  const twice = await cli(["unuse", "codex"], { home });
+  assert.equal(twice.code, 0, twice.out);
+  assert.match(read(configOf(home)), /\[mcp_servers\.oceantoken\]/);
+});
+
+test("a profile file the user wrote is neither overwritten by use nor deleted by unuse --forget-key", async () => {
+  const mine = 'model = "o3"\n';
+  const home = homeWith({ ".codex/oceantoken.config.toml": mine });
+  const res = await cli(["use", "codex", "--api-key", KEY], { home });
+  assert.match(res.out, /Result {4}incomplete/, "a manual step is reported");
+  assert.match(res.out, /oceantoken\.config\.toml was not written by this CLI/);
+  assert.equal(read(path.join(codexDir(home), "oceantoken.config.toml")), mine);
+  await cli(["unuse", "codex", "--forget-key"], { home });
+  assert.equal(read(path.join(codexDir(home), "oceantoken.config.toml")), mine);
+  assert.equal(read(configOf(home)), USER_TOML);
 });

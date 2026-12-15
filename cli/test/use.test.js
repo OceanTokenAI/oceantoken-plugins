@@ -55,7 +55,7 @@ test("use codex writes config.toml with the key, never prints it, and unuse rest
   assert.match(res.out, /unuse codex/);
   assert.equal(read(`${file}.bak-oceantoken`), USER_TOML, "the original is backed up");
 
-  const back = await cli(["unuse", "codex"], { home });
+  const back = await cli(["unuse", "codex", "--forget-key"], { home });
   assert.equal(back.code, 0, back.out);
   assert.equal(read(file), USER_TOML);
   // QA-118: unuse and a second use must not replace the first backup with the CLI's own output.
@@ -254,4 +254,17 @@ test("status says what Claude Code and Codex run on now", async () => {
   const rows = JSON.parse(after.out);
   assert.deepEqual(rows.map((r) => [r.agent, r.oceantoken, r.keyKept]), [["codex", true, true], ["claude-code", true, true]].filter((r) => rows.some((x) => x.agent === r[0])).sort((a, b) => rows.findIndex((x) => x.agent === a[0]) - rows.findIndex((x) => x.agent === b[0])));
   assert.ok(!after.out.includes(KEY), "status never prints a key");
+});
+
+test("codex: revert with keepTable drops only the top-level keys and leaves the provider table", () => {
+  const on = applyCodexProvider(USER_TOML, { baseUrl: `${BASE}/v1`, model: "openai/gpt-5.5", auth: { headers: { Authorization: "Bearer k" } }, catalog: "/c.json" });
+  const off = revertCodexProvider(on.text, { keepTable: true });
+  assert.equal(off.status, "removed");
+  assert.doesNotMatch(off.text, /^model_provider|^model_catalog_json/m);
+  assert.match(off.text, /^model = "gpt-5\.5"$/m);
+  assert.match(off.text, /# OceanToken provider table[^\n]*\n\[model_providers\.oceantoken\]/);
+  // use after a kept table rewrites it in place; a full revert then gives back the user's file.
+  const back = applyCodexProvider(off.text, { baseUrl: `${BASE}/v1`, model: "openai/gpt-5.5", auth: { headers: { Authorization: "Bearer k" } }, catalog: "/c.json" });
+  assert.equal((back.text.match(/\[model_providers\.oceantoken\]/g) || []).length, 1);
+  assert.equal(revertCodexProvider(back.text).text, USER_TOML);
 });

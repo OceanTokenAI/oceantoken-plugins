@@ -114,12 +114,21 @@ export function applyCodexProvider(text, { baseUrl, model, auth, catalog }) {
   return { status: text.includes(TOP_BEGIN) ? "updated" : "added", text: out };
 }
 
-/** Undo applyCodexProvider: drop both blocks and bring back the lines it commented out. */
-export function revertCodexProvider(text) {
+/**
+ * Undo applyCodexProvider: drop the top block, bring back the lines it commented out and,
+ * unless `keepTable`, drop the provider table too.
+ *
+ * `keepTable` is how `unuse codex` switches back to the ChatGPT plan by default: Codex
+ * reopens each chat on the provider it started on (the `threads` table), so while
+ * [model_providers.oceantoken] stays defined, chats started on OceanToken still open and
+ * continue there, and the ChatGPT app lists OceanToken under Settings > Provider & Gateway
+ * (checked on Codex 0.178, ChatGPT app 26.1212, 2026-12-14).
+ */
+export function revertCodexProvider(text, { keepTable = false } = {}) {
   if (!text) return { status: "absent", text };
   const lines = text.split("\n");
   const top = cutBlock(lines, TOP_BEGIN, topBlockEnd);
-  const table = cutBlock(lines, TABLE_BEGIN, tableBlockEnd);
+  const table = keepTable ? false : cutBlock(lines, TABLE_BEGIN, tableBlockEnd);
   let restored = false;
   for (let i = lines.length - 1; i >= 0; i--) {
     if (!lines[i].startsWith(DISABLED)) continue;
@@ -134,6 +143,31 @@ export function revertCodexProvider(text) {
 
 /** Whether config.toml currently routes Codex through OceanToken. */
 export const codexUsesOceanToken = (text) => Boolean(text?.includes(TOP_BEGIN));
+
+/** Whether config.toml still defines the OceanToken provider this CLI wrote (switchable). */
+export const codexHasOceanTokenProvider = (text) => Boolean(text?.includes(TABLE_BEGIN));
+
+// The profile: Codex 0.134+ reads `codex --profile <name>` from CODEX_HOME/<name>.config.toml,
+// layered over config.toml (legacy [profiles.x] tables are ignored). With it, a terminal
+// session runs on OceanToken (`codex -p oceantoken`) while the app stays on the ChatGPT plan.
+export const PROFILE_NAME = PROVIDER_ID;
+export const PROFILE_FILE = `${PROFILE_NAME}.config.toml`;
+const PROFILE_HEADER = `# OceanToken profile (${MARKER}): codex -p ${PROFILE_NAME}`;
+
+/** The text of the profile file, or { status: "manual" } when the user wrote their own. */
+export function writeCodexProfile(text, { model, catalog }) {
+  if (text && !text.startsWith(PROFILE_HEADER)) {
+    return { status: "manual", reason: `${PROFILE_FILE} was not written by this CLI` };
+  }
+  const lines = [PROFILE_HEADER, `model_provider = ${tomlString(PROVIDER_ID)}`, `model = ${tomlString(model)}`];
+  if (catalog) lines.push(`model_catalog_json = ${tomlString(catalog)}`);
+  const out = `${lines.join("\n")}\n`;
+  if (text === out) return { status: "unchanged", text };
+  return { status: text ? "updated" : "created", text: out };
+}
+
+/** Whether a profile file is this CLI's own (so `unuse --forget-key` may delete it). */
+export const isOurCodexProfile = (text) => Boolean(text?.startsWith(PROFILE_HEADER));
 
 /**
  * The API key an earlier `use codex` stored in its provider table, or null. A rerun of

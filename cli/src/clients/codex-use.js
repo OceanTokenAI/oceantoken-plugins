@@ -6,7 +6,7 @@ import { listModels } from "../lib/apikey.js";
 import { CATALOG_FILE, bundledCatalog, oceanTokenCatalog } from "../lib/codex-catalog.js";
 import { OCEANTOKEN, OPENAI, runningCodex } from "../lib/codex-chats.js";
 import { exists, readIfExists } from "../lib/fsutil.js";
-import { applyCodexProvider, revertCodexProvider } from "../lib/provider.js";
+import { PROFILE_FILE, PROFILE_NAME, applyCodexProvider, isOurCodexProfile, revertCodexProvider, writeCodexProfile } from "../lib/provider.js";
 import { OWNER_FILE } from "../lib/skills.js";
 import { readState, writeState } from "../lib/state.js";
 import { codexHome, countChats, moveChatsToOceanToken, moveChatsToOpenAI } from "./codex-move.js";
@@ -18,8 +18,14 @@ import { CODEX_DEFAULT_MODEL, authText } from "./provider-switch.js";
 // ends up nowhere, or at a third-party app. What `use` added is recorded in
 // ~/.oceantoken/cli-state.json, so `unuse` removes exactly that and keeps what
 // `connect codex` or the user set up.
+//
+// `unuse` only switches the model provider back (board 2026-12-15: which models run and
+// which tools are connected are separate choices): the tools, the skills and the
+// [model_providers.oceantoken] table stay, so chats started on OceanToken still open, a
+// later `use` needs no key, and `codex -p oceantoken` runs a terminal session on OceanToken. `unuse --forget-key` removes everything.
 
 const configFile = (ctx) => path.join(codexHome(ctx), "config.toml");
+const profileFile = (ctx) => path.join(codexHome(ctx), PROFILE_FILE);
 const skillsDir = (ctx) => ctx.path(".agents", "skills");
 const NATIVE_PLUGIN = /^\s*\[plugins\."oceantoken@oceantoken"\]/m;
 
@@ -92,6 +98,11 @@ function removeMcpBlock(text) {
 function removeTools(ctx, tools) {
   if (tools.mcp === "added") ctx.editText("MCP server", configFile(ctx), removeMcpBlock);
   if (tools.skills.length) ctx.removeSkillsFrom(skillsDir(ctx), tools.skills);
+  removeNote(ctx, tools);
+}
+
+/** The note says Codex runs on OceanToken, so it goes whenever the provider switches back. */
+function removeNote(ctx, tools) {
   const files = new Set([tools.note, instructionsFile(ctx), path.join(codexHome(ctx), "AGENTS.md")].filter(Boolean));
   for (const f of files) {
     if (!readIfExists(f)?.includes("<!-- end OceanToken -->")) continue;
@@ -151,6 +162,14 @@ async function writeModelList(ctx, available) {
   return file;
 }
 
+/** CODEX_HOME/oceantoken.config.toml, for `codex -p oceantoken`. */
+function writeProfile(ctx, model, catalog) {
+  const file = profileFile(ctx);
+  if (ctx.editText("Profile", file, (t) => writeCodexProfile(t, { model, catalog }))) {
+    ctx.report.profile = `codex -p ${PROFILE_NAME} (${file})`;
+  }
+}
+
 export async function codexUse(ctx, { fetchImpl } = {}) {
   if (ctx.moveChats && !ctx.dryRun && (await codexIsRunning(ctx))) return;
   const file = configFile(ctx);
@@ -167,6 +186,7 @@ export async function codexUse(ctx, { fetchImpl } = {}) {
     ctx.next(`Rename or remove your own [model_providers.oceantoken] table in ${file}, then run this again.`);
     return;
   }
+  writeProfile(ctx, model, catalog);
   const before = readState(ctx.home);
   if (!ctx.dryRun) {
     // A list an earlier run wrote that config.toml no longer names is removed.
@@ -212,6 +232,35 @@ export async function codexUse(ctx, { fetchImpl } = {}) {
 }
 
 export async function codexUnuse(ctx) {
+  if (ctx.removeAll) return codexRemoveAll(ctx);
+  if (ctx.moveChats && !ctx.dryRun && (await codexIsRunning(ctx))) return;
+  if (ctx.moveChats) {
+    await moveChatsToOpenAI(ctx);
+    if (ctx.report.steps.some((s) => s.status === "failed")) return;
+  }
+  // Only the top-level keys go; the provider table, the tools, the skills, the model list
+  // and the profile stay (see the note at the top of this file).
+  ctx.editText("Model provider", configFile(ctx), (t) => revertCodexProvider(t, { keepTable: true }));
+  const state = readState(ctx.home);
+  const tools = savedTools(state);
+  removeNote(ctx, tools);
+  if (!ctx.dryRun && state.codex?.tools && tools.note) {
+    writeState(ctx.home, { ...state, codex: { ...state.codex, tools: { ...state.codex.tools, note: null, noteCreated: false } } });
+  }
+  ctx.report.tools = tools.mcp || tools.skills.length ? "OceanToken's tools and skills kept" : null;
+  ctx.report.restart = "quit and reopen the ChatGPT app, or start a new Codex session";
+  if (!ctx.moveChats && !ctx.dryRun) {
+    const n = countChats(ctx, OCEANTOKEN);
+    if (n) {
+      ctx.report.chats = `${n} chats started on OceanToken still open and keep running on OceanToken`;
+      ctx.next(`New chats use your ChatGPT plan. Your ${n} OceanToken chats still open and continue on OceanToken; \`unuse codex --move-chats\` (Codex quit) moves them to the plan instead.`);
+    }
+  }
+  ctx.next(`Back to OceanToken: \`npx -y @oceantoken/cli@latest use codex\` (no key to paste), then reopen the app. In a terminal, \`codex -p ${PROFILE_NAME}\` runs one session on OceanToken.`);
+}
+
+/** `unuse codex --forget-key`: remove everything `use` added (the 0.2.5 behaviour) and the profile. */
+async function codexRemoveAll(ctx) {
   if (ctx.moveChats && !ctx.dryRun && (await codexIsRunning(ctx))) return;
   // Chats first: once the provider table is gone, Codex cannot open an OceanToken chat,
   // so a move that fails stops here with nothing else changed.
@@ -223,6 +272,12 @@ export async function codexUnuse(ctx) {
   ctx.editText("Model provider", configFile(ctx), revertCodexProvider);
   const state = readState(ctx.home);
   removeTools(ctx, savedTools(state));
+  // The profile names the model list too, so it goes first.
+  const profile = profileFile(ctx);
+  if (isOurCodexProfile(readIfExists(profile))) {
+    if (!ctx.dryRun) fs.rmSync(profile, { force: true });
+    ctx.step("Profile", "ok", `${profile} (${ctx.dryRun ? "would be removed" : "removed"})`);
+  }
   // Only after config.toml stops naming it: Codex will not start with a missing list.
   const catalog = state.codex?.catalog;
   if (catalog && exists(catalog)) {
