@@ -49,13 +49,16 @@ test("use codex writes config.toml with the key, never prints it, and unuse rest
   const res = await cli(["use", "codex", "--api-key", KEY], { home });
   assert.equal(res.code, 0, res.out);
   assert.match(read(file), new RegExp(`"Authorization" = "Bearer ${KEY}"`));
-  assert.match(read(file), /^model = "openai\/gpt-5\.5"$/m);
+  // Codex 0.177.4+ (or a version it cannot read): the list and the model to start on belong
+  // to the provider; no top-level model, so the ChatGPT plan keeps its own default.
+  assert.match(read(file), /^model_catalog_url = "https:\/\/api\.oceantoken\.ai\/v1\/codex\/models\?default_model=openai%2Fgpt-5\.5"$/m);
+  assert.doesNotMatch(read(file), /^model = "openai/m);
   assert.ok(!res.out.includes(KEY), "the key is not printed");
   assert.match(res.out, /Result {4}switched/);
   assert.match(res.out, /unuse codex/);
   assert.equal(read(`${file}.bak-oceantoken`), USER_TOML, "the original is backed up");
 
-  const back = await cli(["unuse", "codex"], { home });
+  const back = await cli(["unuse", "codex", "--forget-key"], { home });
   assert.equal(back.code, 0, back.out);
   assert.equal(read(file), USER_TOML);
   // QA-118: unuse and a second use must not replace the first backup with the CLI's own output.
@@ -70,7 +73,8 @@ test("use codex --use-env-key --model stores no key", async () => {
   assert.equal(res.code, 0, res.out);
   const text = read(path.join(home, ".codex", "config.toml"));
   assert.match(text, /env_key = "OCEANTOKEN_API_KEY"/);
-  assert.match(text, /model = "deepseek\/deepseek-v4-pro"/);
+  assert.match(text, /default_model=deepseek%2Fdeepseek-v4-pro"/);
+  assert.match(read(path.join(home, ".codex", "oceantoken.config.toml")), /^model = "deepseek\/deepseek-v4-pro"$/m);
   assert.ok(!text.includes(KEY));
 });
 
@@ -159,7 +163,7 @@ test("use and unuse never put the key on a command line, whichever way it is giv
       // Nothing but read-only queries (Codex's own model list), never with the key.
       if (!way.promptKey) {
         const ran = res.calls.map((c) => c.args.join(" "));
-        assert.ok(ran.every((a) => a === "debug models --bundled"), `${label} ran ${ran.join("; ")}`);
+        assert.ok(ran.every((a) => a === "debug models --bundled" || a === "--version"), `${label} ran ${ran.join("; ")}`);
       }
       assertKeyNotInArgv(assert, await cli(["unuse", agent], { home, bins: ["codex", "claude"] }), `unuse ${agent}`);
     }
@@ -254,4 +258,17 @@ test("status says what Claude Code and Codex run on now", async () => {
   const rows = JSON.parse(after.out);
   assert.deepEqual(rows.map((r) => [r.agent, r.oceantoken, r.keyKept]), [["codex", true, true], ["claude-code", true, true]].filter((r) => rows.some((x) => x.agent === r[0])).sort((a, b) => rows.findIndex((x) => x.agent === a[0]) - rows.findIndex((x) => x.agent === b[0])));
   assert.ok(!after.out.includes(KEY), "status never prints a key");
+});
+
+test("codex: revert with keepTable drops only the top-level keys and leaves the provider table", () => {
+  const on = applyCodexProvider(USER_TOML, { baseUrl: `${BASE}/v1`, model: "openai/gpt-5.5", auth: { headers: { Authorization: "Bearer k" } }, catalog: "/c.json" });
+  const off = revertCodexProvider(on.text, { keepTable: true });
+  assert.equal(off.status, "removed");
+  assert.doesNotMatch(off.text, /^model_provider|^model_catalog_json/m);
+  assert.match(off.text, /^model = "gpt-5\.5"$/m);
+  assert.match(off.text, /# OceanToken provider table[^\n]*\n\[model_providers\.oceantoken\]/);
+  // use after a kept table rewrites it in place; a full revert then gives back the user's file.
+  const back = applyCodexProvider(off.text, { baseUrl: `${BASE}/v1`, model: "openai/gpt-5.5", auth: { headers: { Authorization: "Bearer k" } }, catalog: "/c.json" });
+  assert.equal((back.text.match(/\[model_providers\.oceantoken\]/g) || []).length, 1);
+  assert.equal(revertCodexProvider(back.text).text, USER_TOML);
 });

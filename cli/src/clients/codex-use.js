@@ -3,10 +3,10 @@ import path from "node:path";
 import { KEY_ENV, PLUGIN_ID, SERVER_NAME, SKILL_NAMES } from "../constants.js";
 import { codexBlock, hasCodexBlock, removeBlock, removeMarkdownNote, upsertCodexBlock, upsertMarkdownNote } from "../lib/blocks.js";
 import { listModels } from "../lib/apikey.js";
-import { CATALOG_FILE, bundledCatalog, oceanTokenCatalog } from "../lib/codex-catalog.js";
+import { CATALOG_FILE, MIN_CATALOG_URL_VERSION, bundledCatalog, codexVersions, defaultCodingModel, oceanTokenCatalog, versionAtLeast } from "../lib/codex-catalog.js";
 import { OCEANTOKEN, OPENAI, runningCodex } from "../lib/codex-chats.js";
 import { exists, readIfExists } from "../lib/fsutil.js";
-import { applyCodexProvider, revertCodexProvider } from "../lib/provider.js";
+import { PROFILE_FILE, PROFILE_NAME, applyCodexProvider, isOurCodexProfile, revertCodexProvider, writeCodexProfile } from "../lib/provider.js";
 import { OWNER_FILE } from "../lib/skills.js";
 import { readState, writeState } from "../lib/state.js";
 import { codexHome, countChats, moveChatsToOceanToken, moveChatsToOpenAI } from "./codex-move.js";
@@ -18,8 +18,14 @@ import { CODEX_DEFAULT_MODEL, authText } from "./provider-switch.js";
 // ends up nowhere, or at a third-party app. What `use` added is recorded in
 // ~/.oceantoken/cli-state.json, so `unuse` removes exactly that and keeps what
 // `connect codex` or the user set up.
+//
+// `unuse` only switches the model provider back (board 2026-12-15: which models run and
+// which tools are connected are separate choices): the tools, the skills and the
+// [model_providers.oceantoken] table stay, so chats started on OceanToken still open, a
+// later `use` needs no key, and `codex -p oceantoken` runs a terminal session on OceanToken. `unuse --forget-key` removes everything.
 
 const configFile = (ctx) => path.join(codexHome(ctx), "config.toml");
+const profileFile = (ctx) => path.join(codexHome(ctx), PROFILE_FILE);
 const skillsDir = (ctx) => ctx.path(".agents", "skills");
 const NATIVE_PLUGIN = /^\s*\[plugins\."oceantoken@oceantoken"\]/m;
 
@@ -92,6 +98,11 @@ function removeMcpBlock(text) {
 function removeTools(ctx, tools) {
   if (tools.mcp === "added") ctx.editText("MCP server", configFile(ctx), removeMcpBlock);
   if (tools.skills.length) ctx.removeSkillsFrom(skillsDir(ctx), tools.skills);
+  removeNote(ctx, tools);
+}
+
+/** The note says Codex runs on OceanToken, so it goes whenever the provider switches back. */
+function removeNote(ctx, tools) {
   const files = new Set([tools.note, instructionsFile(ctx), path.join(codexHome(ctx), "AGENTS.md")].filter(Boolean));
   for (const f of files) {
     if (!readIfExists(f)?.includes("<!-- end OceanToken -->")) continue;
@@ -132,8 +143,7 @@ async function offerMove(ctx, provider, question, nextLine, move) {
  * Write the model list Codex's picker shows (lib/codex-catalog.js) and return its path, or
  * null when Codex's own list could not be read (the picker then keeps ChatGPT's names).
  */
-async function writeModelList(ctx, available) {
-  const bundled = await bundledCatalog(ctx);
+async function writeModelList(ctx, available, bundled) {
   const catalog = bundled && oceanTokenCatalog(bundled.models, available);
   const file = path.join(codexHome(ctx), CATALOG_FILE);
   if (!catalog) {
@@ -151,22 +161,61 @@ async function writeModelList(ctx, available) {
   return file;
 }
 
+/** CODEX_HOME/oceantoken.config.toml, for `codex -p oceantoken`. */
+function writeProfile(ctx, model, catalog) {
+  const file = profileFile(ctx);
+  if (ctx.editText("Profile", file, (t) => writeCodexProfile(t, { model, catalog }))) {
+    ctx.report.profile = `codex -p ${PROFILE_NAME} (${file})`;
+  }
+}
+
+/** The OceanToken model list for Codex 0.177.4+, asking it to start on `model`. */
+export const catalogUrlFor = (apiBase, model) => `${apiBase}/v1/codex/models?default_model=${encodeURIComponent(model)}`;
+
+/**
+ * Whether every Codex on this machine can read a provider-owned model list. An engine whose
+ * version cannot be read does not count against it; an older one does (they share one config).
+ */
+async function catalogUrlSupported(ctx) {
+  const versions = await codexVersions(ctx);
+  const old = versions.filter((v) => v.version && !versionAtLeast(v.version));
+  if (old.length) {
+    const min = MIN_CATALOG_URL_VERSION.join(".");
+    const list = old.map((v) => `${v.engine === "codex" ? "codex on your PATH" : v.engine} is ${v.version.join(".")}`).join("; ");
+    ctx.next(
+      `Codex ${min} or later lets the ChatGPT app switch between your ChatGPT plan and OceanToken in one click (Settings > Provider & Gateway). ` +
+        `Here ${list}, so this setup uses the older way: switch with \`use codex\` / \`unuse codex\`. ` +
+        "Update Codex (the ChatGPT app updates itself; terminal: npm install -g @openai/codex@latest or brew upgrade codex), then run `use codex` again.",
+    );
+    return false;
+  }
+  return true;
+}
+
 export async function codexUse(ctx, { fetchImpl } = {}) {
   if (ctx.moveChats && !ctx.dryRun && (await codexIsRunning(ctx))) return;
   const file = configFile(ctx);
-  const model = ctx.model ?? CODEX_DEFAULT_MODEL;
   const auth = ctx.useEnvKey ? { envKey: KEY_ENV } : { headers: { Authorization: `Bearer ${ctx.apiKey}` } };
   const key = ctx.apiKey ?? ctx.env[KEY_ENV];
   const available = key ? await listModels(key, { apiBase: ctx.apiBase, fetchImpl }) : null;
-  const catalog = await writeModelList(ctx, available);
+  const bundled = await bundledCatalog(ctx);
+  // The model to start on: --model, else the default of this Codex under OceanToken's id.
+  const model = ctx.model ?? (bundled && defaultCodingModel(bundled.models, available)) ?? CODEX_DEFAULT_MODEL;
+  const modern = await catalogUrlSupported(ctx);
+  // Codex 0.177.4+: the list belongs to the provider and no top-level model is written, so the
+  // ChatGPT plan keeps its own default after a switch. Older: the 0.2.5 file and model line.
+  const catalog = modern ? null : await writeModelList(ctx, available, bundled);
+  const catalogUrl = modern ? catalogUrlFor(ctx.apiBase, model) : null;
+  if (modern) ctx.step("Model list", "ok", `OceanToken's, read by Codex from ${ctx.apiBase}/v1/codex/models (starts on ${model})`);
   const ok = ctx.editText("Model provider", file, (text) =>
-    applyCodexProvider(text, { baseUrl: `${ctx.apiBase}/v1`, model, auth, catalog }),
+    applyCodexProvider(text, { baseUrl: `${ctx.apiBase}/v1`, model: modern ? null : model, auth, catalog, catalogUrl }),
   );
   if (!ok) {
     if (catalog && !ctx.dryRun) fs.rmSync(catalog, { force: true });
     ctx.next(`Rename or remove your own [model_providers.oceantoken] table in ${file}, then run this again.`);
     return;
   }
+  writeProfile(ctx, model, catalog);
   const before = readState(ctx.home);
   if (!ctx.dryRun) {
     // A list an earlier run wrote that config.toml no longer names is removed.
@@ -175,7 +224,8 @@ export async function codexUse(ctx, { fetchImpl } = {}) {
     writeState(ctx.home, { ...before, codex: { ...(before.codex ?? {}), catalog: catalog ?? undefined } });
   }
   ctx.report.provider = `OceanToken (${ctx.apiBase}/v1, Responses API)`;
-  ctx.report.model = model;
+  ctx.report.model = modern ? `${model} to start; the model picker lists OceanToken's models` : model;
+  ctx.report.appSwitch = modern ? "Settings > Provider & Gateway > ... > Switch provider, then restart the app" : null;
   ctx.report.authIn = authText(ctx);
   ctx.report.backup = readIfExists(`${file}.bak-oceantoken`) !== null ? `${file}.bak-oceantoken` : "none (new file)";
   ctx.report.restart = "quit and reopen the ChatGPT app, or start a new Codex session";
@@ -212,6 +262,41 @@ export async function codexUse(ctx, { fetchImpl } = {}) {
 }
 
 export async function codexUnuse(ctx) {
+  if (ctx.removeAll) return codexRemoveAll(ctx);
+  if (ctx.moveChats && !ctx.dryRun && (await codexIsRunning(ctx))) return;
+  if (ctx.moveChats) {
+    await moveChatsToOpenAI(ctx);
+    if (ctx.report.steps.some((s) => s.status === "failed")) return;
+  }
+  // Only the top-level keys go; the provider table, the tools, the skills, the model list
+  // and the profile stay (see the note at the top of this file).
+  ctx.editText("Model provider", configFile(ctx), (t) => revertCodexProvider(t, { keepTable: true }));
+  const state = readState(ctx.home);
+  const tools = savedTools(state);
+  removeNote(ctx, tools);
+  if (!ctx.dryRun && state.codex?.tools && tools.note) {
+    writeState(ctx.home, { ...state, codex: { ...state.codex, tools: { ...state.codex.tools, note: null, noteCreated: false } } });
+  }
+  ctx.report.tools = tools.mcp || tools.skills.length ? "OceanToken's tools and skills kept" : null;
+  ctx.report.restart = "quit and reopen the ChatGPT app, or start a new Codex session";
+  if (!ctx.moveChats && !ctx.dryRun) {
+    const n = countChats(ctx, OCEANTOKEN);
+    if (n) {
+      ctx.report.chats = `${n} chats started on OceanToken still open and keep running on OceanToken`;
+      ctx.next(`New chats use your ChatGPT plan. Your ${n} OceanToken chats still open and continue on OceanToken; \`unuse codex --move-chats\` (Codex quit) moves them to the plan instead.`);
+    }
+  }
+  const inApp = /^\s*model_catalog_url\s*=/m.test(readIfExists(configFile(ctx)) ?? "");
+  ctx.next(
+    (inApp
+      ? "Back to OceanToken in the ChatGPT app: Settings > Provider & Gateway > OceanToken > ... > Switch provider, then restart the app (or `npx -y @oceantoken/cli@latest use codex`)."
+      : "Back to OceanToken: `npx -y @oceantoken/cli@latest use codex` (no key to paste), then reopen the app.") +
+      ` In a terminal, \`codex -p ${PROFILE_NAME}\` runs one session on OceanToken.`,
+  );
+}
+
+/** `unuse codex --forget-key`: remove everything `use` added (the 0.2.5 behaviour) and the profile. */
+async function codexRemoveAll(ctx) {
   if (ctx.moveChats && !ctx.dryRun && (await codexIsRunning(ctx))) return;
   // Chats first: once the provider table is gone, Codex cannot open an OceanToken chat,
   // so a move that fails stops here with nothing else changed.
@@ -223,6 +308,12 @@ export async function codexUnuse(ctx) {
   ctx.editText("Model provider", configFile(ctx), revertCodexProvider);
   const state = readState(ctx.home);
   removeTools(ctx, savedTools(state));
+  // The profile names the model list too, so it goes first.
+  const profile = profileFile(ctx);
+  if (isOurCodexProfile(readIfExists(profile))) {
+    if (!ctx.dryRun) fs.rmSync(profile, { force: true });
+    ctx.step("Profile", "ok", `${profile} (${ctx.dryRun ? "would be removed" : "removed"})`);
+  }
   // Only after config.toml stops naming it: Codex will not start with a missing list.
   const catalog = state.codex?.catalog;
   if (catalog && exists(catalog)) {

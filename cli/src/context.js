@@ -26,6 +26,7 @@ export function createContext({
   skills = true,
   tools = true,
   moveChats = false,
+  removeAll = false,
   confirm = null,
   appEngines,
   quiet = false,
@@ -82,6 +83,8 @@ export function createContext({
     skills,
     tools,
     moveChats,
+    /** unuse: remove everything `use` added, not only the model switch. */
+    removeAll,
     /** Ask the user a yes/no question on the terminal; null when there is no terminal. */
     confirm,
     /** Where desktop apps keep their Codex engine (tests replace it). */

@@ -35,6 +35,7 @@ npx -y @oceantoken/cli@latest use codex                    # GPT-5.5 through Oce
 npx -y @oceantoken/cli@latest use codex --move-chats       # ...and your existing chats too
 npx -y @oceantoken/cli@latest use codex --model deepseek/deepseek-v4-pro
 npx -y @oceantoken/cli@latest use claude-code              # Opus/Sonnet/Haiku through OceanToken
+npx -y @oceantoken/cli@latest unuse codex                  # back to your ChatGPT plan (tools stay)
 npx -y @oceantoken/cli@latest unuse claude-code           # back to your Claude plan
 npx -y @oceantoken/cli@latest status                       # what each agent runs on now
 ```
@@ -66,7 +67,7 @@ gateway was set up by hand, so it is also the fix for a chat that already shows 
 
 | Agent | What `use` changes | What `unuse` does |
 |---|---|---|
-| Codex | `~/.codex/config.toml`: top-level `model_provider` / `model` and a `[model_providers.oceantoken]` table (Responses API). Your own `model =` line is commented out, not deleted. A model list for Codex's picker (`~/.codex/oceantoken-models.json`, named by `model_catalog_json`) with OceanToken's ids (`openai/gpt-6-luna`), built from your own Codex's list. Unless `--no-tools`: the OceanToken tools (an `[mcp_servers.oceantoken]` table with the same key, or the plugin if `connect codex` installed it), the skills in `~/.agents/skills`, and a short note in `~/.codex/AGENTS.md` that sends image, video and audio requests to those tools | Removes both blocks and uncomments your lines; removes the model list, and the tools, skills and note `use` added (not what `connect` added) |
+| Codex | `~/.codex/config.toml`: top-level `model_provider` / `model` and a `[model_providers.oceantoken]` table (Responses API). Your own `model =` line is commented out, not deleted. A model list for Codex's picker (`~/.codex/oceantoken-models.json`, named by `model_catalog_json`) with OceanToken's ids (`openai/gpt-6-luna`), built from your own Codex's list. Unless `--no-tools`: the OceanToken tools (an `[mcp_servers.oceantoken]` table with the same key, or the plugin if `connect codex` installed it), the skills in `~/.agents/skills`, and a short note in `~/.codex/AGENTS.md` that sends image, video and audio requests to those tools. A profile, `~/.codex/oceantoken.config.toml`, for `codex -p oceantoken` | Removes the top-level keys and uncomments your lines, and removes the note. The provider table, the tools, the skills, the model list and the profile stay, so OceanToken chats still open and you can switch back from the app. `--forget-key` removes all of it (and the key), but never what `connect` added |
 | Claude Code | `~/.claude/settings.json` → `env`: `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN`, the Opus/Sonnet/Haiku model mapping (`ANTHROPIC_MODEL` with `--model`) | Puts back every value it replaced (saved in `~/.oceantoken/cli-state.json`); readies your chats for your Claude plan (see above) |
 
 Codex refuses to start while `model_catalog_json` names a file that is missing or broken,
@@ -76,6 +77,32 @@ setting first, then the file; running `use codex` again rewrites it).
 Codex on OceanToken has no built-in image tool (that comes with a ChatGPT plan), which is
 why `use codex` adds OceanToken's tools: "generate an image of a cat" then runs on your
 OceanToken balance instead of failing or going to a third-party app.
+
+### Switching Codex between your ChatGPT plan and OceanToken
+
+`use codex` also writes `~/.codex/oceantoken.config.toml`, a Codex profile. After
+`unuse codex` your ChatGPT plan is back (the ChatGPT app shows your account and **Log out**
+again), and OceanToken stays one switch away:
+
+- **Terminal:** `codex -p oceantoken` runs that session on OceanToken; plain `codex` uses your plan.
+- **ChatGPT app, Codex 0.177.4 or later:** **Settings > Provider & Gateway**, then on
+  OceanToken (or OpenAI) **... > Switch provider** and restart the app. The model list
+  comes with the provider (`model_catalog_url`, OceanToken's `/v1/codex/models`) and no
+  top-level `model` is written, so each side starts on its own default: on OceanToken the
+  default of your Codex under OceanToken's id (`openai/gpt-...`, or `--model`), on your
+  plan ChatGPT's default.
+- **Older Codex:** `use` keeps the earlier setup (a `model_catalog_json` file and a
+  top-level `model`) and says which Codex to update; switch with `use codex` / `unuse codex`.
+  All Codex on the machine (the app, `codex` on your PATH) share one config, so the oldest
+  one decides.
+- **Old chats:** Codex reopens each chat on the provider it started on. While the
+  OceanToken provider stays defined (it does after `unuse`), chats started on OceanToken
+  open and continue on OceanToken, and chats started on your plan stay on your plan, in
+  either mode. No chat has to move.
+
+The ChatGPT app hides your account and **Log out** while a custom provider such as
+OceanToken is the current one: that provider brings its own key, so there is no ChatGPT
+sign-in to show. Switch back first, then sign out or change accounts.
 
 ### Existing Codex chats
 
@@ -94,8 +121,8 @@ earlier chats still run on your ChatGPT plan (and its limits); new chats use Oce
 - Before anything changes, the chat list (and every chat file `unuse` edits) is copied to
   `~/.codex/backups/oceantoken-cli-<UTC time>/`, with a `manifest.json` of what moved.
 
-Without `--move-chats`, `use` and `unuse` say how many chats stay behind and, in a
-terminal, offer to move them (the default is no).
+Without `--move-chats`, `use` says how many chats stay behind and, in a terminal, offers
+to move them (the default is no); `unuse` keeps every chat where it is (they still open).
 
 Without `--api-key`, `use` opens the API keys page and asks you to paste a key (hidden);
 a later `use` reuses the key the first one saved, also after `unuse` (it is kept,
@@ -129,7 +156,9 @@ Options for use
   --url, --no-skills, --dry-run, --json   As for connect
 
 Options for unuse
-  --forget-key        Also delete the API key use kept for switching back
+  --forget-key        Also delete the API key use kept for switching back. Codex: removes
+                      everything use added (provider, tools, skills, profile, model list)
+  --move-chats        Codex: move the chats started on OceanToken to your ChatGPT plan
 
 Other options
   -h, --help          Show this help
