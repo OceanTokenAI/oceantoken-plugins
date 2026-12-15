@@ -85,7 +85,7 @@ OceanToken balance instead of failing or going to a third-party app.
 again), and OceanToken stays one switch away:
 
 - **Terminal:** `codex -p oceantoken` runs that session on OceanToken; plain `codex` uses your plan.
-- **ChatGPT app, Codex 0.178 or later:** **Settings > Provider & Gateway**, then on
+- **ChatGPT app, Codex 0.177.4 or later:** **Settings > Provider & Gateway**, then on
   OceanToken (or OpenAI) **... > Switch provider** and restart the app. The model list
   comes with the provider (`model_catalog_url`, OceanToken's `/v1/codex/models`) and no
   top-level `model` is written, so each side starts on its own default: on OceanToken the

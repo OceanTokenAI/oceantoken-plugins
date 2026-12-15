@@ -49,7 +49,7 @@ test("use codex writes config.toml with the key, never prints it, and unuse rest
   const res = await cli(["use", "codex", "--api-key", KEY], { home });
   assert.equal(res.code, 0, res.out);
   assert.match(read(file), new RegExp(`"Authorization" = "Bearer ${KEY}"`));
-  // Codex 0.178+ (or a version it cannot read): the list and the model to start on belong
+  // Codex 0.177.4+ (or a version it cannot read): the list and the model to start on belong
   // to the provider; no top-level model, so the ChatGPT plan keeps its own default.
   assert.match(read(file), /^model_catalog_url = "https:\/\/api\.oceantoken\.ai\/v1\/codex\/models\?default_model=openai%2Fgpt-5\.5"$/m);
   assert.doesNotMatch(read(file), /^model = "openai/m);

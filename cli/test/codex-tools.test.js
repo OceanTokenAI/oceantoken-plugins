@@ -166,7 +166,7 @@ const catalogRunOn = (version) => (cmd, args) => {
 };
 const catalogRun = catalogRunOn("0.163.0");
 
-test("Codex before 0.178: use codex writes the model list file and the model line, and says to update", async () => {
+test("Codex before 0.177.4: use codex writes the model list file and the model line, and says to update", async () => {
   const home = homeWith();
   fs.appendFileSync(configOf(home), "");
   const before = read(configOf(home));
@@ -187,7 +187,7 @@ test("Codex before 0.178: use codex writes the model list file and the model lin
   assert.match(res.out, /Model list .*lists 2: openai\/gpt-6-luna, openai\/gpt-5\.5/);
   const probe = res.calls.find((c) => c.args.join(" ") === "debug models --bundled");
   assert.ok(probe, "the list comes from the user's own codex");
-  assert.match(res.out, /Codex 0\.178\.0 or later lets the ChatGPT app switch .*codex on your PATH is 0\.163\.0/s);
+  assert.match(res.out, /Codex 0\.177\.4 or later lets the ChatGPT app switch .*codex on your PATH is 0\.163\.0/s);
   assert.doesNotMatch(read(configOf(home)), /model_catalog_url/);
 
   const back = await cli(["unuse", "codex", "--forget-key"], { home });
@@ -269,7 +269,7 @@ test("a profile file the user wrote is neither overwritten by use nor deleted by
   assert.equal(read(configOf(home)), USER_TOML);
 });
 
-test("Codex 0.178+: the model list belongs to the provider, no top-level model, the app switches in one click", async () => {
+test("Codex 0.177.4+: the model list belongs to the provider, no top-level model, the app switches in one click", async () => {
   const home = homeWith();
   const before = read(configOf(home));
   const res = await cli(["use", "codex", "--api-key", KEY], {
@@ -311,4 +311,13 @@ test("the model to start on: --model wins; else Codex's default by priority that
   const home = homeWith();
   await cli(["use", "codex", "--api-key", KEY, "--model", "openai/gpt-5.5"], { home, bins: ["codex"], respond: catalogRunOn("0.178.0"), models: ["openai/gpt-6-luna", "openai/gpt-5.5"] });
   assert.match(read(configOf(home)), /default_model=openai%2Fgpt-5\.5"/);
+});
+
+test("the cut-off is Codex 0.177.4: 0.177.3 keeps the older setup, 0.177.4 gets the provider's list", async () => {
+  for (const [version, modern] of [["0.177.3", false], ["0.177.4", true], ["0.178.0", true]]) {
+    const home = homeWith();
+    const res = await cli(["use", "codex", "--api-key", KEY], { home, bins: ["codex"], respond: catalogRunOn(version), models: ["openai/gpt-6-luna"] });
+    assert.equal(res.code, 0, res.out);
+    assert.equal(/model_catalog_url/.test(read(configOf(home))), modern, `${version}: ${res.out}`);
+  }
 });

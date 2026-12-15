@@ -67,12 +67,12 @@ export function oceanTokenCatalog(models, available) {
   return { models: [...ours, ...hidden] };
 }
 
-// From Codex 0.178 the model list can belong to the provider: `model_catalog_url` in
+// From Codex 0.177.4 the model list can belong to the provider: `model_catalog_url` in
 // [model_providers.oceantoken], served by OceanToken at /v1/codex/models. The ChatGPT app's
 // Settings > Provider & Gateway > Switch provider then swaps the list with the provider, and
 // with no top-level `model` each provider starts on its own default. Older Codex ignores the
 // field (it shows its own list), so `use` keeps the model_catalog_json file for it.
-export const MIN_CATALOG_URL_VERSION = [0, 178, 0];
+export const MIN_CATALOG_URL_VERSION = [0, 177, 4];
 
 const parseVersion = (text) => {
   const m = /(\d+)\.(\d+)\.(\d+)/.exec(text ?? "");

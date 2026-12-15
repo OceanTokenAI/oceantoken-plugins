@@ -169,7 +169,7 @@ function writeProfile(ctx, model, catalog) {
   }
 }
 
-/** The OceanToken model list for Codex 0.178+, asking it to start on `model`. */
+/** The OceanToken model list for Codex 0.177.4+, asking it to start on `model`. */
 export const catalogUrlFor = (apiBase, model) => `${apiBase}/v1/codex/models?default_model=${encodeURIComponent(model)}`;
 
 /**
@@ -202,7 +202,7 @@ export async function codexUse(ctx, { fetchImpl } = {}) {
   // The model to start on: --model, else the default of this Codex under OceanToken's id.
   const model = ctx.model ?? (bundled && defaultCodingModel(bundled.models, available)) ?? CODEX_DEFAULT_MODEL;
   const modern = await catalogUrlSupported(ctx);
-  // Codex 0.178+: the list belongs to the provider and no top-level model is written, so the
+  // Codex 0.177.4+: the list belongs to the provider and no top-level model is written, so the
   // ChatGPT plan keeps its own default after a switch. Older: the 0.2.5 file and model line.
   const catalog = modern ? null : await writeModelList(ctx, available, bundled);
   const catalogUrl = modern ? catalogUrlFor(ctx.apiBase, model) : null;

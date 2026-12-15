@@ -16,7 +16,7 @@ import { MARKER } from "../constants.js";
 //   # end OceanToken provider table
 //
 // Codex 0.154 rejects a top-level `profile = ...`, so the keys go at the top level.
-// On Codex 0.178+ the top block is only `model_provider`: the model list is the table's
+// On Codex 0.177.4+ the top block is only `model_provider`: the model list is the table's
 // `model_catalog_url` (see lib/codex-catalog.js), and the model to start on is in that URL.
 
 export const PROVIDER_ID = "oceantoken";
