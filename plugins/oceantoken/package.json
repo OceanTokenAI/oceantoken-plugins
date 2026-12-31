@@ -3,7 +3,7 @@
   "version": "0.2.1",
   "private": true,
   "type": "module",
-  "description": "OceanToken plugin: 500+ AI models (LLM, image, video, speech) with one account, as skills and an MCP server.",
+  "description": "OceanToken plugin: every leading AI model (LLM, image, video, speech) with one account, as skills and an MCP server.",
   "homepage": "https://oceantoken.ai",
   "repository": {
     "type": "git",

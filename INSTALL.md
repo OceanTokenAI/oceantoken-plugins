@@ -1,7 +1,7 @@
 # Install OceanToken in this agent
 
 This page is for an AI agent that a user asked to install or update OceanToken.
-OceanToken is one account for 500+ AI models (chat, image, video, speech,
+OceanToken is one account for every leading AI model (chat, image, video, speech,
 transcription). Installing it adds the OceanToken MCP server
 (`https://mcp.oceantoken.ai/mcp`) and three skills to the agent the user is
 talking to. Follow these steps in order.

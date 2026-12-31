@@ -1,6 +1,6 @@
 # OceanToken
 
-The `oceantoken` MCP server gives you 500+ AI models behind the user's OceanToken
+The `oceantoken` MCP server gives you every leading AI model behind the user's OceanToken
 account: chat models, image, video, text-to-speech, transcription and
 embeddings, billed per use to their prepaid balance.
 

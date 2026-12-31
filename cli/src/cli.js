@@ -30,7 +30,7 @@ export const OPTIONS = {
   version: { type: "boolean", short: "v", default: false },
 };
 
-export const HELP = `OceanToken CLI ${VERSION}: connect your AI agent to OceanToken (500+ AI models, one account).
+export const HELP = `OceanToken CLI ${VERSION}: connect your AI agent to OceanToken (every leading AI model, one account).
 
 Usage
   npx -y @oceantoken/cli@latest connect <client> [options]
@@ -40,7 +40,7 @@ Usage
   npx -y @oceantoken/cli@latest unuse <codex|claude-code> [--forget-key]
   npx -y @oceantoken/cli@latest status
 
-connect adds OceanToken's tools (image, video, speech, 500+ models) to your agent.
+connect adds OceanToken's tools (image, video, speech, every leading model) to your agent.
 use makes OceanToken the model provider the agent itself runs on, billed to your
 OceanToken balance (for Codex it also adds the tools); unuse puts the previous models back
 (your ChatGPT or Claude plan). For Codex, unuse switches only the models: OceanToken's

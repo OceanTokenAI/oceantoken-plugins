@@ -1,7 +1,7 @@
 {
   "id": "oceantoken",
   "name": "OceanToken",
-  "description": "One OceanToken account for 500+ AI models. Search models and prices, estimate costs, and generate images, video, speech and text.",
+  "description": "One OceanToken account for every leading AI model. Search models and prices, estimate costs, and generate images, video, speech and text.",
   "version": "0.2.1",
   "categories": ["media"],
   "skills": ["./skills"],
