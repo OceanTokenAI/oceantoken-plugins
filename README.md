@@ -7,9 +7,9 @@
 
 # OceanToken plugins for coding agents
 
-[OceanToken](https://oceantoken.ai) is one account for 500+ AI models: GPT, Claude, Gemini,
+[OceanToken](https://oceantoken.ai) is one account for every leading AI model: GPT, Claude, Gemini,
 DeepSeek and Qwen for text; GPT Image, Seedream, Recraft and Gemini for images; Seedance, Veo,
-Sora and Wan for video; plus text-to-speech and transcription. This plugin brings all of it into
+Kling and Wan for video; plus text-to-speech and transcription. This plugin brings all of it into
 your coding agent: one command connects Codex, Claude Code, Cursor, Gemini CLI, OpenClaw,
 OpenCode, VS Code, WorkBuddy, Hermes Agent and Windsurf, and any other MCP client can add the
 server by hand. Your agent can find a model, check what it costs, generate the asset, and save

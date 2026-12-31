@@ -50,7 +50,7 @@ the user only what the code cannot tell you.
 - Rough guide (confirm with search): text-heavy or precise edits favour
   GPT Image; illustration and vector styles favour Recraft; photoreal and
   product shots favour Seedream or Gemini image models; video: Seedance is the
-  value pick, Veo and Sora for top quality.
+  value pick, Veo and Kling for top quality.
 
 ## 3. Price it, and say the price
 

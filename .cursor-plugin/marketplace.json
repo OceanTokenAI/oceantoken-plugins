@@ -5,14 +5,14 @@
     "email": "support@oceantoken.ai"
   },
   "metadata": {
-    "description": "OceanToken for Cursor: 500+ AI models (LLM, image, video, speech) with one account.",
+    "description": "OceanToken for Cursor: every leading AI model (LLM, image, video, speech) with one account.",
     "version": "0.2.1"
   },
   "plugins": [
     {
       "name": "oceantoken",
       "source": "plugins/oceantoken",
-      "description": "Search 500+ models and their prices, estimate costs, and generate images, video, speech and text with one account."
+      "description": "Search every leading model and its price, estimate costs, and generate images, video, speech and text with one account."
     }
   ]
 }
